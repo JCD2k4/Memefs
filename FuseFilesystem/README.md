@@ -35,7 +35,8 @@ make create_dir
 <!-- TODO (4): Complete this.  -->
 
 # References
-[IBM: l-fuse](https://developer.ibm.com/articles/l-fuse/)
+[IBM: l-fuse](https://developer.ibm.com/articles/l-fuse/)  
+[Fuse tutorial](https://www.youtube.com/watch?v=LZCILvr5tUk)  
 <!-- You're encouraged to add references. Above is the Markdown.md method to add references -->
 
 
