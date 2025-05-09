@@ -36,7 +36,15 @@ make create_dir
 
 # References
 [IBM: l-fuse](https://developer.ibm.com/articles/l-fuse/)  
-[Fuse tutorial](https://www.youtube.com/watch?v=LZCILvr5tUk)  
+[Fuse Video tutorial](https://www.youtube.com/watch?v=LZCILvr5tUk)  
+[Fuse Article tutorial](https://www.maastaar.net/fuse/linux/filesystem/c/2016/05/21/writing-a-simple-filesystem-using-fuse/)  
+[Fuse Header](https://libfuse.github.io/doxygen/fuse_8h_source.html)  
+[Fuse Example](https://github.com/libfuse/libfuse/blob/master/example/hello.c)  
+[File types](https://www.gnu.org/software/libc/manual/html_node/Testing-File-Type.html#Testing-File-Type)  
+[Why n-link is 2](https://unix.stackexchange.com/questions/101515/why-does-a-new-directory-have-a-hard-link-count-of-2-before-anything-is-added-to/101536#101536)  
+[Pread](https://www.ibm.com/docs/en/zos/2.4.0?topic=lf-pread-read-from-file-socket-without-file-pointer-change)  
+[File descriptors](https://stackoverflow.com/questions/5256599/what-are-file-descriptors-explained-in-simple-terms)
+[Seek Set](https://stackoverflow.com/questions/56433377/why-is-the-beginning-of-a-c-file-stream-called-seek-set)
 <!-- You're encouraged to add references. Above is the Markdown.md method to add references -->
 
 

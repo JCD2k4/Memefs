@@ -9,14 +9,17 @@ int memefs_readdir(const char *, void *, fuse_fill_dir_t, off_t, struct fuse_fil
 int memefs_open(const char *, struct fuse_file_info *); //Validate file existence and open it.
 int memefs_read(const char *path, char *buf, size_t size, off_t off, struct fuse_file_info *fi); //Read data from an open file descriptor.
 
+//Part 2
+int memefs_create(const char *path, mode_t mode, struct fuse_file_info *fi); //Create a file
+int memefs_write(const char *path, const char *buf, size_t size, off_t off, struct fuse_file_info *fi); //Write data to an open file descriptor
+int memefs_truncate(const char *path, off_t size, struct fuse_file_info *fi); //Truncate a file to a specified size
+int memefs_unlink(const char *path); //Delete a file
 
+int load_superblock(); //Load the superblock from the filesystem image
+int load_directory(); //Load the directory from the filesystem image
 
-static void fill_superblock(const char *volname);
-
-char* image_file;
-char* mount_point;
-int size;
-int offset = 0;
+#define N_ENTRIES 224
+#define BLOCK_SIZE 512
 typedef struct memefs_superblock
 {
     char signature[16];        // Filesystem signature
@@ -36,16 +39,42 @@ typedef struct memefs_superblock
     uint8_t unused[448];       // Unused space for alignment
 } __attribute__((packed)) memefs_superblock_t;
 
+typedef struct memefs_dirent
+{
+    uint16_t mode;     
+    uint16_t start_block;
+    char     name[11];
+    uint8_t  unused;
+    uint8_t  bcd_time[8];
+    uint32_t size;
+    uint16_t uid;        
+    uint16_t gid;
+} __attribute__((packed)) memefs_dirent_t;
+
+static char* image_file;
+static char* mount_point;
+static int image_descriptor = -1;
+static int dir_count = 0; //directory count
+static memefs_superblock_t sb;
+static memefs_dirent_t dir_entries[N_ENTRIES];
+static uint16_t fat_table[256]; // FAT table for block size of 512 bytes
+
+//last ended here
+
+
+
 static struct fuse_operations ops = {
     .getattr = memefs_getattr,
     .readdir = memefs_readdir,
     .open = memefs_open,
     .read = memefs_read,
+    .create = memefs_create,
+    .write = memefs_write,
+    .truncate = memefs_truncate,
+    .unlink = memefs_unlink,
 };
 
-static struct stat regular_file = {
-    .st_mode = S_IFREG | 00400, // Regular file with read/write permissions for owner and read for others.
-};
+
 
 int main(int argc, char*argv[]){
 
@@ -57,64 +86,192 @@ int main(int argc, char*argv[]){
     image_file = argv[1];
     mount_point = argv[2];
 
+    load_superblock();
+    load_directory();
+    
+    for (int i = 0; i < 256; ++i) {
+        fat_table[i] = i;
+    }
+
     return fuse_main(argc - 1, &argv[1], &ops, NULL);
     
 
 }
 
 
-//int fuse_fs_getattr(struct fuse_fs *fs, const char *path, struct stat *buf,struct fuse_file_info *fi);
-int memefs_getattr(const char *path, struct stat *buf, struct fuse_file_info *fi){
-    //This function retrieves file attributes, the metadata (permissions, size, timestamps).
 
-    memset(buf, 0, sizeof(struct stat));
-    if (strcmp(path, "/") == 0) {
-        // If the path is the root directory, set its attributes.
-        buf->st_mode = S_IFDIR | 00400; // Directory with read/write/execute permissions for owner and read/execute for others.
-        buf->st_nlink = 2;
-        return 0;
+int load_superblock() {
+    //This function extracts the superblock from the image file starting at index 255
+    int fd = open(image_file, O_RDONLY);
+    if (fd < 0){
+        return -errno;
     }
 
-    if (strcmp(path, "/my_file") == 0) {
-        // If the path is a specific file, set its attributes.
-        buf->st_mode = S_IFREG | 0644;; // Regular file with read/write permissions for owner and read for others.
-        buf->st_nlink = 1;
-        buf->st_size = strlen("Hello World\n"); // Set the file size.
-        return 0;
+    if (lseek(fd, 255 * BLOCK_SIZE, SEEK_SET) < 0){
+        perror("Error finding superblock");
+        close(fd);
+        return -1;
     }
+    if (read(fd, &sb, sizeof(sb)) != sizeof(sb)){
+        perror("Error reading superblock");
+        close(fd);
+        return -1;
+    }
+    close(fd);
 
-    return -ENOENT;
+    sb.main_fat        = ntohs(sb.main_fat);
+    sb.main_fat_size   = ntohs(sb.main_fat_size);
+    sb.backup_fat      = ntohs(sb.backup_fat);
+    sb.backup_fat_size = ntohs(sb.backup_fat_size);
+    sb.directory_start = ntohs(sb.directory_start);
+    sb.directory_size  = ntohs(sb.directory_size);
+    sb.num_user_blocks = ntohs(sb.num_user_blocks);
+    sb.first_user_block= ntohs(sb.first_user_block);
+    
+
+    if (memcmp(sb.signature,"?MEMEFS++CMSC421",16)!=0)
+        return -EINVAL;
+    
+
+    return 0;
+
 }
 
-int memefs_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info *fi){
-    //This function lists the contents of a directory.
-    //It populates the buffer with the names of files and directories within the specified path.
+int load_directory(){
+    //This function loads the directory from the image file
+    int fd = open(image_file, O_RDONLY);
+    if (fd < 0){
+        return -errno;
+    }
+
+    off_t dOffset = (sb.directory_start - sb.directory_size + 1) * BLOCK_SIZE;
+
+
+    size_t bytes = sb.directory_size * BLOCK_SIZE;
+    uint8_t *buffer = malloc(bytes);
+
+    lseek(fd, dOffset, SEEK_SET);
+    read(fd, buffer, bytes);
+
+    for (size_t i = 0; i < bytes / 32; ++i) {
+        memefs_dirent_t *entry = (memefs_dirent_t *)(buffer + i*32);
+        if (!entry->mode && entry->name[0] == '\0')
+            continue;                       /* unused slot */
+
+        dir_entries[dir_count] = *entry;  /* struct copy   */
+        dir_entries[dir_count].mode = ntohs(entry->mode);
+        dir_entries[dir_count].start_block = ntohs(entry->start_block);
+        dir_entries[dir_count].size = ntohl(entry->size);
+        dir_entries[dir_count].uid  = ntohs(entry->uid);
+        dir_entries[dir_count].gid  = ntohs(entry->gid);
+        dir_entries[dir_count].name[11] = '\0';
+
+        ++dir_count;
+    }
+    close(fd);
+    free(buffer);
+    return 0;
+}
+
+
+int find_free_block(const memefs_dirent_t *dir_entry, off_t offset, off_t block_offset) {
+    //This function finds a free block in the FAT table
+    uint16_t block = dir_entry->start_block;
     
+    //Keeps iterating until end of chain marker is found and or offset is less than block size
+    while (block != 0xFFFF && offset >= BLOCK_SIZE) {
+        block = fat_table[block];
+        offset -= BLOCK_SIZE;
+    }
+    
+}
+int memefs_getattr(const char* path, struct stat* stbuf, struct fuse_file_info *fi){
+    //This function retrieves file attributes
+    memset(stbuf, 0, sizeof(struct stat));
     if (strcmp(path, "/") == 0) {
-        // If the path is the root directory, add its contents to the buffer.
-        filler(buf, "my_file", &regular_file, 0, 0);
+        stbuf->st_mode = S_IFDIR | 0755; // Directory
+        stbuf->st_nlink = 2; // Number of links
+        return 0;
+    }
+    for (int i = 0; i < dir_count; ++i) {
+        if (strcmp(path + 1, dir_entries[i].name) == 0) { // Compare with directory entries
+            stbuf->st_mode = dir_entries[i].mode;
+            stbuf->st_size = dir_entries[i].size;
+            stbuf->st_uid = dir_entries[i].uid;
+            stbuf->st_gid = dir_entries[i].gid;
+            stbuf->st_nlink = 1; // Number of links
+            return 0;
+        }
+    }
+    return -ENOENT; // File not found
+}
+int memefs_readdir(const char* path, void* buf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info* fi){
+    //This function lists the contents of a directory
+    if (strcmp(path, "/") != 0) {
+        return -ENOENT; // Only root directory is supported
+    }
+    filler(buf, ".", NULL, 0, 0);
+    filler(buf, "..", NULL, 0, 0);
+    for (int i = 0; i < dir_count; ++i) {
+        if (!dir_entries[i].mode) {
+            continue; // Skip unused entries
+        }
+       
+        filler(buf, dir_entries[i].name, NULL, 0, 0);
     }
     return 0;
 }
-int memefs_open(const char *path, struct fuse_file_info *fi){
-    //This function validates the file existence and opens it.
-    //It checks if the file exists in the filesystem and prepares it for reading or writing.
-
-   if (strcmp(path, "/my_file") == 0) {
-        
-        return 0;
+int memefs_open(const char* path, struct fuse_file_info* fi){
+    //This function validates file existence and opens it
+    for (int i = 0; i < dir_count; ++i) {
+        if (strcmp(path + 1, dir_entries[i].name) == 0) { // Compare with directory entries
+            fi->fh = i; // Store index in file handle
+            return 0;
+        }
     }
-    return -ENOENT; // Return an error if the file does not exist.
+    return -ENOENT; // File not found
+}
+int memefs_read(const char *path, char *buf, size_t size, off_t off, struct fuse_file_info *fi){
+
+    const memefs_dirent_t *dir_entry = &dir_entries[fi->fh];
+
+   ssize_t end = 0;
+   while (end < size) {
+        uint16_t block = dir_entry->start_block;
+        off_t offset = off + end;
+        // Find the block corresponding to the offset
+        while (block != 0xFFFF && offset >= BLOCK_SIZE) {
+            block = fat_table[block];
+            offset -= BLOCK_SIZE;
+        }
+        if (block == 0xFFFF) {
+            break; // No more blocks
+        }
+        // Calculate the block offset and number of bytes to read
+        off_t block_offset = offset % BLOCK_SIZE;
+        size_t bytes_to_read = BLOCK_SIZE - block_offset;
+        if (bytes_to_read > size - end) {
+            bytes_to_read = size - end;
+        }
+        // Read from the image file
+        lseek(image_descriptor, block * BLOCK_SIZE + block_offset, SEEK_SET);
+        read(image_descriptor, buf + end, bytes_to_read);
+        end += bytes_to_read;
+    }
+    return end;
+    
 }
 
-int memefs_read(const char *path, char *buf, size_t size, off_t off, struct fuse_file_info *fi){
-    //This function reads data from an open file descriptor.
-    //It retrieves the requested amount of data from the specified file and copies it into the provided buffer.
+//Part 2
+int memefs_create(const char *path, mode_t mode, struct fuse_file_info *fi){
 
-    if (strcmp(path, "/my_file") == 0) {
-        // If the path is the specific file, read its contents.
-        strcpy(buf, "Hello World\n");
-        return strlen("Hello World\n");
-    }
-    return -ENOENT;
+}
+int memefs_write(const char *path, const char *buf, size_t size, off_t off, struct fuse_file_info *fi){
+
+}
+int memefs_truncate(const char *path, off_t size, struct fuse_file_info *fi){
+
+}
+int memefs_unlink(const char *path){
+
 }
