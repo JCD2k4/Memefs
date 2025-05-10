@@ -23,7 +23,10 @@ make build_mkmemefs
 make create_dir
 
 # Step 4: Mount the Filesystem
-<!-- TODO (2): Read the makefile and figure out the remaining commands.  -->
+./memefs <image_filename> <mount-point>
+
+#Optional: Clean unmount
+make unmount_memefs
 
 ```
 
@@ -47,11 +50,13 @@ make create_dir
 [Seek Set](https://stackoverflow.com/questions/56433377/why-is-the-beginning-of-a-c-file-stream-called-seek-set)  
 [Why do we use ntohs](https://linux.die.net/man/3/ntohs)  
 [Lseek](https://www.geeksforgeeks.org/lseek-in-c-to-read-the-alternate-nth-byte-and-write-it-in-another-file/)  
-
+[HMC Explanation](https://www.cs.hmc.edu/~geoff/classes/hmc.cs137.202001/homework/fuse/fuse_doc.html)  
+[Libfuse Struct Reference](https://libfuse.github.io/doxygen/structfuse__operations.html)
+[Sys/stat.h](https://pubs.opengroup.org/onlinepubs/7908799/xsh/sysstat.h.html)
 Also everything from the project instructions
 <!-- You're encouraged to add references. Above is the Markdown.md method to add references -->
 
 
 ## Authors
 <!-- You should always credit yourself in readme's of projects you work on -->
-- [@<your-github-account>](https://www.github.com/<your-github-repo>)
+- [@JCD2k4](https://github.com/UMBC-CMSC421/project4-JCD2k4)

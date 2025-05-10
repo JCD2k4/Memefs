@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 int memefs_getattr(const char *, struct stat *, struct fuse_file_info *fi); //Retrieves file attributes, the metadata (permissions, size, timestamps).
 int memefs_readdir(const char *, void *, fuse_fill_dir_t, off_t, struct fuse_file_info *, enum fuse_readdir_flags); //List directory contents
 int memefs_open(const char *, struct fuse_file_info *); //Validate file existence and open it.
@@ -97,6 +98,18 @@ int main(int argc, char*argv[]){
     mount_point = argv[2];
     image_descriptor = open(image_file, O_RDWR);
 
+    //This will create the mount directory if it does not exist
+    struct stat st;
+    if (stat(mount_point, &st) == -1) {
+        if (mkdir(mount_point, 0755) == -1) {
+            return -errno; // Error creating directory
+        }
+    }else {
+        if (!S_ISDIR(st.st_mode)) {
+            return -ENOTDIR; // Not a directory
+        }
+    }
+
     load_superblock();
     load_directory();
     
@@ -120,11 +133,14 @@ int load_superblock() {
         return -errno;
     }
 
+    //Moves to a specific offset in the file to read the superblock
     if (lseek(fd, 255 * BLOCK_SIZE, SEEK_SET) < 0){
         perror("Error finding superblock");
         close(fd);
         return -1;
     }
+
+    //Reads the superblock from the file
     if (read(fd, &sb, sizeof(sb)) != sizeof(sb)){
         perror("Error reading superblock");
         close(fd);
@@ -170,9 +186,9 @@ int load_directory(){
     inis (bytes / 32){
         memefs_dirent_t *entry = (memefs_dirent_t *)(buffer + i*32);
         if (!entry->mode && entry->name[0] == '\0')
-            continue;                       /* unused slot */
+            continue;                       
 
-        dir_entries[dir_count] = *entry;  /* struct copy   */
+        dir_entries[dir_count] = *entry;  
         dir_entries[dir_count].mode = ntohs(entry->mode);
         dir_entries[dir_count].start_block = ntohs(entry->start_block);
         dir_entries[dir_count].size = ntohl(entry->size);
@@ -193,6 +209,7 @@ int memefs_getattr(const char* path, struct stat* stbuf, struct fuse_file_info *
 
     (void)fi; //Suppresses Warnings
 
+    //
     memset(stbuf, 0, sizeof(struct stat));
     if (strcmp(path, "/") == 0) {
         stbuf->st_mode = S_IFDIR | 0755; // Directory
@@ -200,6 +217,7 @@ int memefs_getattr(const char* path, struct stat* stbuf, struct fuse_file_info *
         return 0;
     }
 
+    //Loops through the directory entries to find the file, then it 
     ini (dir_count){
         if (strcmp(path + 1, dir_entries[i].name) == 0) { // Compare with directory entries
             stbuf->st_mode = dir_entries[i].mode;
@@ -222,19 +240,25 @@ int memefs_readdir(const char* path, void* buf, fuse_fill_dir_t filler, off_t of
     }
     filler(buf, ".", NULL, 0, 0);
     filler(buf, "..", NULL, 0, 0);
-    for (int i = 0; i < dir_count; ++i) {
-        if (!dir_entries[i].mode) {
-            continue; // Skip unused entries
+
+    //Loops through each directory entry and adds it to the buffer, so it can be displayed
+    ini (dir_count){
+        if (dir_entries[i].mode) {
+            filler(buf, dir_entries[i].name, NULL, 0, 0);
         }
-       
-        filler(buf, dir_entries[i].name, NULL, 0, 0);
     }
     return 0;
 }
 int memefs_open(const char* path, struct fuse_file_info* fi){
     //This function validates file existence and opens it
+
+    if (path[0] == '/') {
+        path++; // Skip leading '/'
+    }
+
+    //Loops through the directory entries to find the file
     ini (dir_count){
-        if (strcmp(path + 1, dir_entries[i].name) == 0) { // Compare with directory entries
+        if (strcmp(path, dir_entries[i].name) == 0) {
             fi->fh = i; // Store index in file handle
             return 0;
         }
@@ -365,10 +389,13 @@ int memefs_create(const char *path, mode_t mode, struct fuse_file_info *fi){
 }
 int memefs_write(const char *path, const char *buf, size_t size, off_t off, struct fuse_file_info *fi){
     (void)path;//Suppresses Warnings
-    struct memefs_dirent *dir_entry = &dir_entries[fi->fh];
 
 
+    
+    struct memefs_dirent *dir_entry = &dir_entries[fi->fh]; // get the directory entry for the file stored in fi->fh
     size_t written = 0;
+
+    //iterates through the buffer and writes to the file
     while (written < size){
         uint32_t block_offset = (off + written) % BLOCK_SIZE;
 
@@ -394,16 +421,20 @@ int memefs_write(const char *path, const char *buf, size_t size, off_t off, stru
         
     }
 
+    //Converts from host to network byte order and stores the updated size
     uint16_t temp[256];
     ini (256){
         temp[i] = htons(fat_table[i]);
-    }  
+    } 
+
+    // Write the FAT table back to the image file
     pwrite(image_descriptor, temp, 512, (off_t)sb.main_fat * BLOCK_SIZE);
     pwrite(image_descriptor, temp, 512, (off_t)sb.backup_fat * BLOCK_SIZE);
     
-
+    
     int dir_blk = sb.directory_start - (fi->fh / 16);
     memefs_dirent_t disk_block[16];
+
 
     ini (16){
         memefs_dirent_t tmp = dir_entries[(dir_blk - sb.directory_start + sb.directory_size - 1) * 16 + i];
