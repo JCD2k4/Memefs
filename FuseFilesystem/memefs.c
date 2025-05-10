@@ -3,9 +3,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
-
+#include <string.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include <sys/time.h>
+#include <sys/types.h>
 int memefs_getattr(const char *, struct stat *, struct fuse_file_info *fi); //Retrieves file attributes, the metadata (permissions, size, timestamps).
-int memefs_readdir(const char *, void *, fuse_fill_dir_t, off_t, struct fuse_file_info *); //List directory contents
+int memefs_readdir(const char *, void *, fuse_fill_dir_t, off_t, struct fuse_file_info *, enum fuse_readdir_flags); //List directory contents
 int memefs_open(const char *, struct fuse_file_info *); //Validate file existence and open it.
 int memefs_read(const char *path, char *buf, size_t size, off_t off, struct fuse_file_info *fi); //Read data from an open file descriptor.
 
@@ -20,6 +24,12 @@ int load_directory(); //Load the directory from the filesystem image
 
 #define N_ENTRIES 224
 #define BLOCK_SIZE 512
+
+//Because I'm lazy
+#define ini(n) for (int i = 0;i < n; ++i)
+#define inj(n) for (int j = 0;j < n; ++j)
+#define inis(n) for (size_t i = 0; i < n; ++i)
+
 typedef struct memefs_superblock
 {
     char signature[16];        // Filesystem signature
@@ -82,15 +92,16 @@ int main(int argc, char*argv[]){
         printf("Incorrect number of arguments\n");
         return 1;
     }
-
+    
     image_file = argv[1];
     mount_point = argv[2];
+    image_descriptor = open(image_file, O_RDWR);
 
     load_superblock();
     load_directory();
     
-    for (int i = 0; i < 256; ++i) {
-        fat_table[i] = i;
+    ini (256) {
+        fat_table[i] = ntohs(fat_table[i]);
     }
 
     return fuse_main(argc - 1, &argv[1], &ops, NULL);
@@ -103,6 +114,8 @@ int main(int argc, char*argv[]){
 int load_superblock() {
     //This function extracts the superblock from the image file starting at index 255
     int fd = open(image_file, O_RDONLY);
+
+    //Returns an error if the file descriptor is invalid
     if (fd < 0){
         return -errno;
     }
@@ -119,6 +132,7 @@ int load_superblock() {
     }
     close(fd);
 
+    //Sets superblock attributes
     sb.main_fat        = ntohs(sb.main_fat);
     sb.main_fat_size   = ntohs(sb.main_fat_size);
     sb.backup_fat      = ntohs(sb.backup_fat);
@@ -153,7 +167,7 @@ int load_directory(){
     lseek(fd, dOffset, SEEK_SET);
     read(fd, buffer, bytes);
 
-    for (size_t i = 0; i < bytes / 32; ++i) {
+    inis (bytes / 32){
         memefs_dirent_t *entry = (memefs_dirent_t *)(buffer + i*32);
         if (!entry->mode && entry->name[0] == '\0')
             continue;                       /* unused slot */
@@ -174,26 +188,19 @@ int load_directory(){
 }
 
 
-int find_free_block(const memefs_dirent_t *dir_entry, off_t offset, off_t block_offset) {
-    //This function finds a free block in the FAT table
-    uint16_t block = dir_entry->start_block;
-    
-    //Keeps iterating until end of chain marker is found and or offset is less than block size
-    while (block != 0xFFFF && offset >= BLOCK_SIZE) {
-        block = fat_table[block];
-        offset -= BLOCK_SIZE;
-    }
-    
-}
 int memefs_getattr(const char* path, struct stat* stbuf, struct fuse_file_info *fi){
     //This function retrieves file attributes
+
+    (void)fi; //Suppresses Warnings
+
     memset(stbuf, 0, sizeof(struct stat));
     if (strcmp(path, "/") == 0) {
         stbuf->st_mode = S_IFDIR | 0755; // Directory
         stbuf->st_nlink = 2; // Number of links
         return 0;
     }
-    for (int i = 0; i < dir_count; ++i) {
+
+    ini (dir_count){
         if (strcmp(path + 1, dir_entries[i].name) == 0) { // Compare with directory entries
             stbuf->st_mode = dir_entries[i].mode;
             stbuf->st_size = dir_entries[i].size;
@@ -205,7 +212,10 @@ int memefs_getattr(const char* path, struct stat* stbuf, struct fuse_file_info *
     }
     return -ENOENT; // File not found
 }
-int memefs_readdir(const char* path, void* buf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info* fi){
+int memefs_readdir(const char* path, void* buf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info* fi, enum fuse_readdir_flags flags){
+
+    (void)offset, (void)fi, (void)flags;//Suppresses Warnings
+
     //This function lists the contents of a directory
     if (strcmp(path, "/") != 0) {
         return -ENOENT; // Only root directory is supported
@@ -223,7 +233,7 @@ int memefs_readdir(const char* path, void* buf, fuse_fill_dir_t filler, off_t of
 }
 int memefs_open(const char* path, struct fuse_file_info* fi){
     //This function validates file existence and opens it
-    for (int i = 0; i < dir_count; ++i) {
+    ini (dir_count){
         if (strcmp(path + 1, dir_entries[i].name) == 0) { // Compare with directory entries
             fi->fh = i; // Store index in file handle
             return 0;
@@ -233,10 +243,11 @@ int memefs_open(const char* path, struct fuse_file_info* fi){
 }
 int memefs_read(const char *path, char *buf, size_t size, off_t off, struct fuse_file_info *fi){
 
+    (void)path;//Suppresses Warnings
     const memefs_dirent_t *dir_entry = &dir_entries[fi->fh];
 
-   ssize_t end = 0;
-   while (end < size) {
+    size_t end = 0;
+    while (end < size) {
         uint16_t block = dir_entry->start_block;
         off_t offset = off + end;
         // Find the block corresponding to the offset
@@ -250,9 +261,14 @@ int memefs_read(const char *path, char *buf, size_t size, off_t off, struct fuse
         // Calculate the block offset and number of bytes to read
         off_t block_offset = offset % BLOCK_SIZE;
         size_t bytes_to_read = BLOCK_SIZE - block_offset;
+
+        //if (bytes_to_read > dir_entry->size - (off + end)) {
+            //bytes_to_read = dir_entry->size - (off + end);
+        //}
         if (bytes_to_read > size - end) {
             bytes_to_read = size - end;
         }
+
         // Read from the image file
         lseek(image_descriptor, block * BLOCK_SIZE + block_offset, SEEK_SET);
         read(image_descriptor, buf + end, bytes_to_read);
@@ -264,14 +280,191 @@ int memefs_read(const char *path, char *buf, size_t size, off_t off, struct fuse
 
 //Part 2
 int memefs_create(const char *path, mode_t mode, struct fuse_file_info *fi){
+    const char *name;
+    if (path[0] == '/') {
+        name = path + 1; // Skip leading '/'
+    } else {
+        name = path;
+    }
+
+    // loops through the directory entries to make sure the file does not already exists
+    ini (dir_count){
+        if (strcmp(name, dir_entries[i].name) == 0) {
+            return -EEXIST; // File already exists
+        }
+    }
+
+    //This loops throught the directory entries until an unused entry is found
+    int free_entry = -1;
+    ini (N_ENTRIES){
+        if (dir_entries[i].mode == 0) { // Unused entry
+            free_entry = i;
+            break;
+        }
+    }
+    if (free_entry == -1) {
+        return -ENOSPC; // No free entry available
+    }
+
+
+
+    // Find a free block in the FAT table
+    uint16_t free_block = 0xFFFF;
+    for (int i = sb.first_user_block; i < sb.num_user_blocks + sb.first_user_block; ++i) {
+        if (!fat_table[i]) { // Free block
+            free_block = i;
+            break;
+        }
+    }
+    if (free_block == 0xFFFF) {
+        return -ENOSPC; // No free block available
+    }
+
+    fat_table[free_block] = 0xFFFF; // Mark block as used
+
+    memefs_dirent_t *entry = &dir_entries[free_entry];
+    memset(entry, 0, sizeof(*entry));
+    strncpy(entry->name, name, 11);
+    entry->mode = S_IFREG | (mode & 0777); // Regular file
+    entry->start_block = free_block;
+    entry->size = 0;
+    entry->uid = getuid();
+    entry->gid = getgid();
+
+    if (free_entry >= dir_count) {
+        dir_count = free_entry + 1; // Update directory count
+    }
+
+    uint8_t zeros[512]={0};
+    pwrite(image_descriptor, zeros, 512, (off_t)free_block*512); // Write zeros to the block
+
+    //write back FAT (main & backup)
+    uint16_t on_disk[256];
+    for (int i=0;i<256;i++) on_disk[i] = htons(fat_table[i]);
+    pwrite(image_descriptor, on_disk, 512, (off_t)sb.main_fat*512);
+    pwrite(image_descriptor, on_disk, 512, (off_t)sb.backup_fat*512);
+
+    //write back the one 512‑byte directory block
+    int dir_blk = sb.directory_start - (free_entry/16);
+    memefs_dirent_t disk_block[16];
+    ini (16){
+        memefs_dirent_t tmp = dir_entries[(dir_blk-sb.directory_start+sb.directory_size-1)*16 + i];
+        tmp.mode        = htons(tmp.mode);
+        tmp.start_block = htons(tmp.start_block);
+        tmp.size        = htonl(tmp.size);
+        tmp.uid         = htons(tmp.uid);
+        tmp.gid         = htons(tmp.gid);
+        disk_block[i]   = tmp;
+    }
+    pwrite(image_descriptor, disk_block, 512, (off_t)dir_blk*512);
+
+
+    fi->fh = free_entry; // Store index in file handle
+    return 0;
 
 }
 int memefs_write(const char *path, const char *buf, size_t size, off_t off, struct fuse_file_info *fi){
+    (void)path;//Suppresses Warnings
+    struct memefs_dirent *dir_entry = &dir_entries[fi->fh];
 
+
+    size_t written = 0;
+    while (written < size){
+        uint32_t block_offset = (off + written) % BLOCK_SIZE;
+
+        uint16_t block = dir_entry->start_block;
+    
+
+        size_t bytes_to_write = BLOCK_SIZE - block_offset;
+        if (bytes_to_write > size - written) {
+            bytes_to_write = size - written;
+        }
+
+        off_t next_offset = (off_t)block * BLOCK_SIZE + block_offset;
+        ssize_t bytes_written = pwrite(image_descriptor, buf + written, bytes_to_write, next_offset);
+        if (bytes_written < 0) {
+            return -errno; // Error writing to file
+        }
+        written += bytes_written;
+    }
+
+    // Update the size of the file if needed
+    if (off + written > dir_entry->size) {
+        dir_entry->size = (uint32_t)(off + written);
+        
+    }
+
+    uint16_t temp[256];
+    ini (256){
+        temp[i] = htons(fat_table[i]);
+    }  
+    pwrite(image_descriptor, temp, 512, (off_t)sb.main_fat * BLOCK_SIZE);
+    pwrite(image_descriptor, temp, 512, (off_t)sb.backup_fat * BLOCK_SIZE);
+    
+
+    int dir_blk = sb.directory_start - (fi->fh / 16);
+    memefs_dirent_t disk_block[16];
+
+    ini (16){
+        memefs_dirent_t tmp = dir_entries[(dir_blk - sb.directory_start + sb.directory_size - 1) * 16 + i];
+        tmp.mode = htons(tmp.mode);
+        tmp.start_block = htons(tmp.start_block);
+        tmp.size = htonl(tmp.size);
+        tmp.uid = htons(tmp.uid);
+        tmp.gid = htons(tmp.gid);
+        disk_block[i] = tmp;
+    }
+    pwrite(image_descriptor, disk_block, 512, (off_t)dir_blk * BLOCK_SIZE);
+    return written;
 }
 int memefs_truncate(const char *path, off_t size, struct fuse_file_info *fi){
-
+    (void)path; (void)size; (void)fi;  return -ENOSYS;
 }
 int memefs_unlink(const char *path){
+    const char *name;
+    if (path[0] == '/') {
+        name = path + 1; // Skip leading '/'
+    } else {
+        name = path;
+    }
 
+    ini (dir_count){
+        if (!dir_entries[i].mode || strcmp(name, dir_entries[i].name) != 0) {
+            continue; // Skip unused entries
+        }
+
+        uint16_t block = dir_entries[i].start_block;
+
+
+        memset(&dir_entries[i], 0, sizeof(memefs_dirent_t)); // Clear the entry
+
+        while (block != 0xFFFF && block) {
+            uint16_t next_block = fat_table[block];
+            fat_table[block] = 0; // Mark block as free
+            block = next_block;
+        }
+
+        uint16_t temp[256];
+        for (int j = 0; j < 256; ++j) {
+            temp[j] = htons(fat_table[j]);
+        }
+        pwrite(image_descriptor, temp, 512, (off_t)sb.main_fat * BLOCK_SIZE);
+        pwrite(image_descriptor, temp, 512, (off_t)sb.backup_fat * BLOCK_SIZE);
+
+        int dir_block = sb.directory_start - (i / 16);
+        memefs_dirent_t disk_block[16];
+        int starting = (dir_block - sb.directory_start + sb.directory_size - 1) * 16;
+        inj (16){
+            memefs_dirent_t tmp = dir_entries[starting + j];
+            tmp.mode = htons(tmp.mode);
+            tmp.start_block = htons(tmp.start_block);
+            tmp.size = htonl(tmp.size);
+            tmp.uid = htons(tmp.uid);
+            tmp.gid = htons(tmp.gid);
+            disk_block[j] = tmp;
+        }
+        pwrite(image_descriptor, disk_block, 512, (off_t)dir_block * BLOCK_SIZE);
+        return 0; // Success
+    }
+    return -ENOENT; // File not found
 }

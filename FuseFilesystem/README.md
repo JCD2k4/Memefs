@@ -43,8 +43,12 @@ make create_dir
 [File types](https://www.gnu.org/software/libc/manual/html_node/Testing-File-Type.html#Testing-File-Type)  
 [Why n-link is 2](https://unix.stackexchange.com/questions/101515/why-does-a-new-directory-have-a-hard-link-count-of-2-before-anything-is-added-to/101536#101536)  
 [Pread](https://www.ibm.com/docs/en/zos/2.4.0?topic=lf-pread-read-from-file-socket-without-file-pointer-change)  
-[File descriptors](https://stackoverflow.com/questions/5256599/what-are-file-descriptors-explained-in-simple-terms)
-[Seek Set](https://stackoverflow.com/questions/56433377/why-is-the-beginning-of-a-c-file-stream-called-seek-set)
+[File descriptors](https://stackoverflow.com/questions/5256599/what-are-file-descriptors-explained-in-simple-terms)  
+[Seek Set](https://stackoverflow.com/questions/56433377/why-is-the-beginning-of-a-c-file-stream-called-seek-set)  
+[Why do we use ntohs](https://linux.die.net/man/3/ntohs)  
+[Lseek](https://www.geeksforgeeks.org/lseek-in-c-to-read-the-alternate-nth-byte-and-write-it-in-another-file/)  
+
+Also everything from the project instructions
 <!-- You're encouraged to add references. Above is the Markdown.md method to add references -->
 
 
