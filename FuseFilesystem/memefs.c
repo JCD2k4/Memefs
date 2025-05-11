@@ -70,7 +70,6 @@ static memefs_superblock_t sb;
 static memefs_dirent_t dir_entries[N_ENTRIES];
 static uint16_t fat_table[256]; // FAT table for block size of 512 bytes
 
-//last ended here
 
 
 
@@ -125,7 +124,11 @@ int main(int argc, char*argv[]){
 
 
 int load_superblock() {
-    //This function extracts the superblock from the image file starting at index 255
+    /*
+        This function loads the superblock from the filesystem image. It reads the superblock
+        block from the image file and populates the sb structure with the superblock data.
+        The function returns 0 on success or an error code on failure.
+    */
     int fd = open(image_file, O_RDONLY);
 
     //Returns an error if the file descriptor is invalid
@@ -168,7 +171,11 @@ int load_superblock() {
 }
 
 int load_directory(){
-    //This function loads the directory from the image file
+    /*
+        This function loads the directory entries from the filesystem image. It reads the directory
+        block from the image file and populates the dir_entries array with the directory entries.
+        The function returns 0 on success or an error code on failure.
+    */
     int fd = open(image_file, O_RDONLY);
     if (fd < 0){
         return -errno;
@@ -205,7 +212,12 @@ int load_directory(){
 
 
 static off_t get_offset(int n){
-    //This function calculates the offset of a block in the image file
+    /*
+        This function calculates the offset of a directory entry in the filesystem image.
+        It takes the index of the directory entry as input and returns the offset in bytes.
+        The function assumes that each directory entry is 32 bytes long and that there are
+        16 entries per block.
+    */
     int block = sb.directory_start - (n / 16);
     int offset = (n % 16) * sizeof(memefs_dirent_t);
     return (off_t)block * BLOCK_SIZE + offset;
@@ -257,7 +269,11 @@ int memefs_readdir(const char* path, void* buf, fuse_fill_dir_t filler, off_t of
     return 0;
 }
 int memefs_open(const char* path, struct fuse_file_info* fi){
-    //This function validates file existence and opens it
+    /*
+        This function opens a file in the filesystem. It checks for the existence of the file
+        and retrieves its metadata. It also sets the file handle for further operations.
+        The function returns 0 on success or an error code on failure.
+    */
 
     if (path[0] == '/') {
         path++; // Skip leading '/'
@@ -273,6 +289,13 @@ int memefs_open(const char* path, struct fuse_file_info* fi){
     return -ENOENT; // File not found
 }
 int memefs_read(const char *path, char *buf, size_t size, off_t off, struct fuse_file_info *fi){
+
+    /*
+        This function reads data from a file in the filesystem. It handles block allocation and
+        updates the file size in the directory entry. It also updates the FAT table to reflect
+        the changes in block allocation.
+        The function returns the number of bytes read or an error code on failure.
+    */
 
     (void)path;//Suppresses Warnings
     const memefs_dirent_t *dir_entry = &dir_entries[fi->fh];
@@ -311,6 +334,13 @@ int memefs_read(const char *path, char *buf, size_t size, off_t off, struct fuse
 
 //Part 2
 int memefs_create(const char *path, mode_t mode, struct fuse_file_info *fi){
+
+    /*
+        This function creates a new file in the filesystem. It checks for existing files with the same name,
+        finds a free block in the FAT table, and writes the new file's metadata to the directory entry.
+        The function returns 0 on success or an error code on failure.
+    */
+
     const char *name;
     if (path[0] == '/') {
         name = path + 1; // Skip leading '/'
@@ -408,6 +438,14 @@ int memefs_create(const char *path, mode_t mode, struct fuse_file_info *fi){
 
 }
 int memefs_write(const char *path, const char *buf, size_t size, off_t off, struct fuse_file_info *fi){
+
+    /*
+        This function writes data to a file in the filesystem. It handles block allocation and updates
+        the file size in the directory entry. It also updates the FAT table to reflect the changes
+        in block allocation.
+        The function returns the number of bytes written or an error code on failure.
+    */
+
     (void)path;//Suppresses Warnings
 
 
@@ -462,11 +500,11 @@ int memefs_write(const char *path, const char *buf, size_t size, off_t off, stru
     pwrite(image_descriptor, temp, 512, (off_t)sb.backup_fat * BLOCK_SIZE);
     
     
-    int dir_blk = sb.directory_start - (fi->fh / 16);
+    int dir_blk = sb.directory_start - (fi->fh / 16);// Get the block number of the directory
     memefs_dirent_t disk_block[16];
 
 
-    ini (16){
+    ini (16){// Loop through the directory entries and convert to network byte order
         memefs_dirent_t tmp2 = dir_entries[(sb.directory_start - dir_blk) * 16 + i];
         tmp2.mode = htons(tmp2.mode);
         tmp2.start_block = htons(tmp2.start_block);
@@ -475,14 +513,21 @@ int memefs_write(const char *path, const char *buf, size_t size, off_t off, stru
         tmp2.gid = htons(tmp2.gid);
         disk_block[i] = tmp2;
     }
+    // Write the updated directory entry back to the image file
     pwrite(image_descriptor, disk_block, 512, (off_t)dir_blk * BLOCK_SIZE);
     fsync(image_descriptor); 
     return written;
 }
-int memefs_truncate(const char *path, off_t size, struct fuse_file_info *fi){
-    (void)path; (void)size; (void)fi;  return -ENOSYS;
-}
+
 int memefs_unlink(const char *path){
+
+    /*
+        This function deletes a file from the filesystem. It frees the blocks associated with the file
+        and updates the directory entry to mark it as unused. It also updates the FAT table to reflect
+        the changes in block allocation.
+        The function returns 0 on success or an error code on failure.
+    */
+
     const char *name;
     if (path[0] == '/') {
         name = path + 1; // Skip leading '/'
@@ -500,16 +545,18 @@ int memefs_unlink(const char *path){
 
         memset(&dir_entries[i], 0, sizeof(memefs_dirent_t)); // Clear the entry
 
-        while (block != 0xFFFF && block) {
+        while (block != 0xFFFF && block) {// Free the blocks
             uint16_t next_block = fat_table[block];
-            fat_table[block] = 0; // Mark block as free
+            fat_table[block] = 0; 
             block = next_block;
         }
 
         memefs_dirent_t unused_entry = {0};
         pwrite(image_descriptor, &unused_entry, sizeof(memefs_dirent_t), get_offset(i)); // Write the unused entry
 
+        
         uint16_t temp[256];
+        // Convert to network byte order
         for (int j = 0; j < 256; ++j) {
             temp[j] = htons(fat_table[j]);
         }
@@ -533,4 +580,93 @@ int memefs_unlink(const char *path){
         return 0; // Success
     }
     return -ENOENT; // File not found
+}
+
+int memefs_truncate(const char *path, off_t size, struct fuse_file_info *fi){
+
+    /*
+        This function truncates a file to a specified size. It frees or allocates blocks as needed.
+        It updates the file size in the directory entry and writes the changes back to the image file.
+        It also updates the FAT table to reflect the changes in block allocation.
+        The function returns 0 on success or an error code on failure.
+    */
+    (void)path;//Suppresses Warnings
+
+    if (!fi){
+        return -EINVAL; // Invalid file handle
+    }
+
+    memefs_dirent_t *dir_entry = &dir_entries[fi->fh]; // get the directory entry for the file stored in fi->fh
+
+    // Check for valid size
+    if (size < 0 || size > (off_t)sb.num_user_blocks * BLOCK_SIZE) { 
+        return -EINVAL; // Invalid size
+    }
+
+    
+    off_t old_size = dir_entry->size;
+    if (size == old_size) {
+        return 0; // No change needed
+    }
+
+    if (size < old_size) {
+        // Truncate the file
+        uint16_t block = dir_entry->start_block;
+        off_t offset = size;
+
+        // Find the block corresponding to the offset and free the blocks
+        while (block != 0xFFFF && offset >= BLOCK_SIZE) {
+            uint16_t next_block = fat_table[block];
+            fat_table[block] = 0; 
+            block = next_block;
+            offset -= BLOCK_SIZE;
+        }
+    }else{
+        // Extend the file
+        uint16_t block = dir_entry->start_block;
+        off_t offset = old_size;
+
+        // Find the last block of the file and link new blocks
+        while (block != 0xFFFF && offset < size) {
+            uint16_t next_block = fat_table[block];
+            if (next_block == 0xFFFF) {
+                // Find a free block in the FAT table
+                for (int i = sb.first_user_block; i < sb.num_user_blocks + sb.first_user_block; ++i) {
+                    if (!fat_table[i]) { // Free block
+                        next_block = i;
+                        break;
+                    }
+                }
+                if (next_block == 0xFFFF) {
+                    return -ENOSPC; // No free block available
+                }
+                fat_table[block] = next_block; // Link the new block
+            }
+            block = next_block;
+            offset += BLOCK_SIZE;
+        }
+    }
+
+    // Update the size of the file
+    dir_entry->size = (uint32_t)size;
+
+    // Write the directory entry to the image file and convert to network byte order
+    memefs_dirent_t tmp = *dir_entry;
+    tmp.mode = htons(tmp.mode);
+    tmp.start_block = htons(tmp.start_block);
+    tmp.size = htonl(tmp.size);
+    tmp.uid = htons(tmp.uid);
+    tmp.gid = htons(tmp.gid);
+    pwrite(image_descriptor, &tmp, sizeof(memefs_dirent_t), get_offset(fi->fh)); // Write the directory entry
+    
+    // Write the FAT table back to the image file
+    uint16_t temp[256];
+    ini (256){
+        temp[i] = htons(fat_table[i]);
+    }
+    pwrite(image_descriptor, temp, 512, (off_t)sb.main_fat * BLOCK_SIZE);
+    pwrite(image_descriptor, temp, 512, (off_t)sb.backup_fat * BLOCK_SIZE);
+    
+    fsync(image_descriptor); // Flush changes to disk
+    return 0;
 }

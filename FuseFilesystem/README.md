@@ -53,6 +53,7 @@ make unmount_memefs
 [HMC Explanation](https://www.cs.hmc.edu/~geoff/classes/hmc.cs137.202001/homework/fuse/fuse_doc.html)  
 [Libfuse Struct Reference](https://libfuse.github.io/doxygen/structfuse__operations.html)
 [Sys/stat.h](https://pubs.opengroup.org/onlinepubs/7908799/xsh/sysstat.h.html)
+[Corrupted Loose Object Fixes](https://stackoverflow.com/questions/4254389/git-corrupt-loose-object)
 Also everything from the project instructions
 <!-- You're encouraged to add references. Above is the Markdown.md method to add references -->
 
