@@ -10,20 +10,20 @@ The following will run you through how to compile and fuse setup:
 
 <!-- NOTE: below is how you represent a code block in markdown! -->
 ```bash
-# Step 1: Compile mkmemefs
+# Step 1: Compile mkmemefs and memefs
 
-make build_mkmemefs
+make build
 
 # Step 2: Run mkmemefs to create an memefs image
 
-./mkmemefs <image_filename> <volume-name>
+make create_memefs_image
 
 # Step 3: Create Test Dir (under /tmp). Note that this dir only needs to be created once. DO NOT PULL FILES IN THIS DIR (IT NEEDS TO REMAIN EMPTY). YOU'VE BEEN WARNED. 
 
 make create_dir
 
 # Step 4: Mount the Filesystem
-./memefs <image_filename> <mount-point>
+make mount_memefs
 
 #Optional: Clean unmount
 make unmount_memefs
@@ -32,10 +32,28 @@ make unmount_memefs
 
 
 # Explain the Build Process
-<!-- TODO (3): Complete this.  -->
+When building, the instructions above:
+- Compiles mkmemefs.c and memefs.c
+- Creates an image file
+- creates the memefs directory under /tmp
+- Mounts the file system
 
 # Explain Memefs Source Code
-<!-- TODO (4): Complete this.  -->
+Here are the functions
+- main: parses image and mount-dir argument and opens the image; Converts the FAT into host byte order
+- load_superblock: Seeks to block 255, reads the 512-byte superblock, converts all fields to host byte order, and checks the ```"?MEMEFS++CMSC421"``` signature
+- load_directory: Reads the 14 single directory blocks, converts fields to host byte order, and sets the directory count
+- get_offset: A helper I made; returns a byte offset in the image where the entry lives
+- memefs_getattr: Gets the attributes for a file and is used for ```STAT```
+- memefs_readdir: Puts ```.```, ```..```, and any other nonempty directory to FUSE's ```filler```, allowing ls to be used
+- memefs_open: Makes sure that the path exists in dir_entries[] and saves the entry index ```fi->fh``` so subsequent calls don't have to re-search
+- memefs_read: Looks through the FAT chain, and copies up to ```size``` bytes starting at file offset into the buffer
+- memefs_create: Creates a brand new file (callback during echo). It finds a free directory slot and a free data block, writes it to disk, and updates both FATs
+- memefs_write: Handles writes and appends; Copues data into blocks and if the size grows, it updates ```dir_entry->size```, rewrites the on-disk entry, and flushes both FATs. That last step was added during debugging, it might not be necessary.
+- memefs_unlink: Deletes a file by fiinding its directory entry, frees all FAT blocks in the chain, updates both FAT copies, and clears memory
+- memefs_truncate: Enlarges and shrinks files. Enlarge-Allocate extra free blocks; Shrinks- Finds the last block and frees everything after it
+
+
 
 # References
 [IBM: l-fuse](https://developer.ibm.com/articles/l-fuse/)  
@@ -53,8 +71,10 @@ make unmount_memefs
 [HMC Explanation](https://www.cs.hmc.edu/~geoff/classes/hmc.cs137.202001/homework/fuse/fuse_doc.html)  
 [Libfuse Struct Reference](https://libfuse.github.io/doxygen/structfuse__operations.html)
 [Sys/stat.h](https://pubs.opengroup.org/onlinepubs/7908799/xsh/sysstat.h.html)
-[Corrupted Loose Object Fixes](https://stackoverflow.com/questions/4254389/git-corrupt-loose-object)
-Also everything from the project instructions
+[Corrupted Loose Object Fixes](https://stackoverflow.com/questions/4254389/git-corrupt-loose-object)  
+[Github example](https://github.com/libfuse/libfuse/blob/master/example/hello_ll.c)
+Also everything from the project  
+Also Chat Generative Pretrained Transformers for debugging
 <!-- You're encouraged to add references. Above is the Markdown.md method to add references -->
 
 
